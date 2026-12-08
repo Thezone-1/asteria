@@ -1,0 +1,22 @@
+# Rust
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Local data and benchmarks
+/data/
+*.avro
+*.tar.gz
+/bench-results/
+
+# Env and secrets
+.env
+.env.*
+*.pem
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
