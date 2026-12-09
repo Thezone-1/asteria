@@ -1,0 +1,77 @@
+# Wedge workload on the public ZTF stream: rare, young, fast-rising extragalactic transients.
+# Paths are relative to this file.
+
+[source]
+type = "file"
+paths = ["../data/ztf_public_20261208.head.tar.gz"]
+rate = 0                       # alerts/s; 1100 approximates a Rubin burst
+checkpoint = "../state/ztf-fast-riser.checkpoint.json"
+
+[engine]
+workers = 0                    # one per CPU
+queue = 4096
+sink_tasks = 8
+commit_interval = "1s"
+
+[[catalogs]]
+name = "watchlist"
+path = "catalogs/watchlist.csv"
+radius_arcsec = 2
+
+# Brightening by >= 0.25 mag/day, first seen within 3 days, not a star, not an asteroid,
+# away from the Galactic plane.
+[[filters]]
+name = "young_fast_riser"
+when = """
+positive && reliability >= 0.75 && mag < 20
+&& ndet >= 2 && days_since_first <= 3 && raw.ndethist <= 10
+&& rise_rate >= 0.25
+&& (raw.ssdistnr < 0 || raw.ssdistnr > 12)
+&& !(raw.sgscore1 > 0.5 && raw.distpsnr1 >= 0 && raw.distpsnr1 < 2)
+&& (gal_b > 10 || gal_b < -10)
+"""
+sinks = ["decisions"]
+fields = ["raw.drb", "raw.sgscore1", "raw.distpsnr1", "raw.ndethist"]
+
+# Rising source on the nucleus of a galaxy: a tidal disruption event candidate.
+[[filters]]
+name = "nuclear_riser"
+when = """
+positive && reliability >= 0.75
+&& raw.distpsnr1 >= 0 && raw.distpsnr1 < 0.6 && raw.sgscore1 < 0.3
+&& ndet >= 2 && rise_rate > 0
+&& (raw.ssdistnr < 0 || raw.ssdistnr > 12)
+"""
+sinks = ["decisions"]
+fields = ["raw.distpsnr1", "raw.sgscore1"]
+
+# Anything new on a target list.
+[[filters]]
+name = "watchlist_hit"
+when = "positive && xmatch.watchlist"
+sinks = ["decisions"]
+
+[[sinks]]
+name = "decisions"
+type = "jsonl"
+path = "../out/decisions.jsonl"
+
+# [[sinks]]
+# name = "hook"
+# type = "webhook"
+# url = "http://127.0.0.1:8080/alerts"
+# timeout = "5s"
+
+# [[sinks]]
+# name = "kafka_out"
+# type = "kafka"
+# brokers = "localhost:9092"
+# topic = "asteria.decisions"
+
+[delivery]
+retry_budget = "120s"
+dead_letter = "../state/dead_letter.jsonl"
+
+[metrics]
+listen = "127.0.0.1:9898"
+silence_alarm = "300s"

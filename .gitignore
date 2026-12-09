@@ -20,3 +20,7 @@
 .vscode/
 *.swp
 .DS_Store
+
+# Runtime output
+/out/
+/state/

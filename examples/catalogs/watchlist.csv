@@ -1,0 +1,4 @@
+# Example target list. Two positions taken from ZTF alerts of 2026-12-08 so the filter fires.
+id,ra,dec,radius_arcsec
+example-ZTF19adaleii,4.1545366,-26.2407488,2
+example-ZTF25abvrwuc,4.2978218,-17.2951517,2

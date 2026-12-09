@@ -13,8 +13,9 @@ streams. Rubin (LSST) alert stream first. Owner: Somoprovo Bhattacharjee (GitHub
 At the end of each phase: stop, summarise, list open questions, wait for approval. Never skip ahead.
 Phase outputs live in `docs/`.
 
-Current phase: **1 done, awaiting review** (`docs/RESEARCH.md`, `docs/PROBLEM.md`). Write no engine
-code until Phase 2 is approved.
+Current phase: **3 (v0.1 implemented 2026-12-10), Phase 4 validation next.** The owner asked to compress
+Phase 2 into `docs/DESIGN.md` and start building. Do not call the engine production-ready until the
+Phase 4 runs in DESIGN.md pass on real data.
 
 ## Vision
 
@@ -40,6 +41,13 @@ code until Phase 2 is approved.
 - `lsst/alert_packet` (Rubin schemas) is GPL-3.0. Do not vendor its files into this repo without a
   decision.
 - Repo is private until the first working demo.
+
+## Building on this Mac
+
+- The workspace path contains a space (`Volume 1`), which breaks librdkafka's configure script.
+  Build with `CARGO_TARGET_DIR=$HOME/.cache/asteria-target cargo build --release`.
+- No Docker or Java here yet. The Kafka source, Kafka sink and `produce` compile but are not tested.
+- Real test data: ZTF nightly archives from https://ztf.uw.edu/alerts/public/ go in `data/` (git-ignored).
 
 ## Rules
 
