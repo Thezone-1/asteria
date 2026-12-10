@@ -46,7 +46,9 @@ Phase 4 runs in DESIGN.md pass on real data.
 
 - The workspace path contains a space (`Volume 1`), which breaks librdkafka's configure script.
   Build with `CARGO_TARGET_DIR=$HOME/.cache/asteria-target cargo build --release`.
-- No Docker or Java here yet. The Kafka source, Kafka sink and `produce` compile but are not tested.
+- Local Kafka: Podman 6.2 (`/opt/podman/bin`, VM `podman-machine-default`) running Redpanda v26.2.2 as
+  container `redpanda` on `localhost:9092`. Owner chose this over Docker Desktop (disk space).
+  Start with `podman machine start && podman start redpanda`. Config: `examples/kafka-local.toml`.
 - Real test data: ZTF nightly archives from https://ztf.uw.edu/alerts/public/ go in `data/` (git-ignored).
 
 ## Rules

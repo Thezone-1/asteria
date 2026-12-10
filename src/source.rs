@@ -261,6 +261,10 @@ impl KafkaSource {
             .set("enable.auto.offset.store", "false")
             .set("auto.offset.reset", "earliest")
             .set("max.poll.interval.ms", "600000")
+            // A crashed consumer keeps its partitions until the session expires; librdkafka's
+            // 45 s default stalls those partitions for that long.
+            .set("session.timeout.ms", "10000")
+            .set("heartbeat.interval.ms", "3000")
             .set("statistics.interval.ms", "5000");
         for (k, v) in properties {
             cfg.set(k, v);

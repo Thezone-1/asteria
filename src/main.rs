@@ -202,7 +202,7 @@ fn produce(brokers: &str, topic: &str, rate: f64, max: Option<u64>, paths: &[Pat
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        for_each_entry(path, |index, payload| {
+        let result = for_each_entry(path, |index, payload| {
             if max.is_some_and(|m| sent >= m) {
                 return Ok(false);
             }
@@ -232,7 +232,11 @@ fn produce(brokers: &str, topic: &str, rate: f64, max: Option<u64>, paths: &[Pat
                 eprintln!("produced {sent} ({:.0}/s)", sent as f64 / start.elapsed().as_secs_f64());
             }
             Ok(true)
-        })?;
+        });
+        // A truncated archive still yields its readable alerts; they must be flushed, not lost.
+        if let Err(e) = result {
+            tracing::error!(file = %path.display(), error = format!("{e:#}"), "stopped reading file");
+        }
     }
     producer.flush(Duration::from_secs(60))?;
     let ctx = producer.context();

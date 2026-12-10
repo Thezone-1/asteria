@@ -1,0 +1,68 @@
+# Same filters as ztf-fast-riser.toml, reading from a local Kafka/Redpanda topic and writing
+# decisions to both a file and a Kafka topic. Fill the topic with:
+#   asteria produce --brokers localhost:9092 --topic ztf --rate 1100 data/<night>.tar.gz
+
+[source]
+type = "kafka"
+brokers = "localhost:9092"
+topics = ["ztf"]
+group_id = "asteria-local"
+
+[engine]
+workers = 0
+queue = 4096
+sink_tasks = 8
+commit_interval = "1s"
+
+[[catalogs]]
+name = "watchlist"
+path = "catalogs/watchlist.csv"
+radius_arcsec = 2
+
+[[filters]]
+name = "young_fast_riser"
+when = """
+positive && reliability >= 0.75 && mag < 20
+&& ndet >= 2 && days_since_first <= 3 && raw.ndethist <= 10
+&& rise_rate >= 0.25
+&& (raw.ssdistnr < 0 || raw.ssdistnr > 12)
+&& !(raw.sgscore1 > 0.5 && raw.distpsnr1 >= 0 && raw.distpsnr1 < 2)
+&& (gal_b > 10 || gal_b < -10)
+"""
+sinks = ["decisions", "kafka_out"]
+fields = ["raw.drb", "raw.sgscore1", "raw.distpsnr1", "raw.ndethist"]
+
+[[filters]]
+name = "nuclear_riser"
+when = """
+positive && reliability >= 0.75
+&& raw.distpsnr1 >= 0 && raw.distpsnr1 < 0.6 && raw.sgscore1 < 0.3
+&& ndet >= 2 && rise_rate > 0
+&& (raw.ssdistnr < 0 || raw.ssdistnr > 12)
+"""
+sinks = ["decisions", "kafka_out"]
+fields = ["raw.distpsnr1", "raw.sgscore1"]
+
+[[filters]]
+name = "watchlist_hit"
+when = "positive && xmatch.watchlist"
+sinks = ["decisions", "kafka_out"]
+
+[[sinks]]
+name = "decisions"
+type = "jsonl"
+path = "../out/kafka-decisions.jsonl"
+
+[[sinks]]
+name = "kafka_out"
+type = "kafka"
+brokers = "localhost:9092"
+topic = "asteria.decisions"
+
+[delivery]
+retry_budget = "120s"
+dead_letter = "../state/dead_letter.jsonl"
+
+[metrics]
+listen = "127.0.0.1:9898"
+silence_alarm = "60s"
