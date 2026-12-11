@@ -194,6 +194,9 @@ impl Pipeline {
                             break;
                         }
                     }
+                    // Decoding is CPU work and a full queue never makes recv_async wait, so without
+                    // this the workers hold every runtime thread and sinks and commits starve.
+                    tokio::task::yield_now().await;
                 }
                 (eval_h, total_h)
             }));
@@ -252,7 +255,9 @@ impl Pipeline {
                 let mut tick = tokio::time::interval(interval);
                 loop {
                     tick.tick().await;
-                    if let Err(e) = committer.commit(&tracker.take_commits(), false) {
+                    let commits = tracker.take_commits();
+                    tracing::debug!(?commits, in_flight = tracker.in_flight(), "commit");
+                    if let Err(e) = committer.commit(&commits, false) {
                         tracing::warn!(error = %e, "periodic commit failed");
                     }
                 }
