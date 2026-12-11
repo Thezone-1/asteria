@@ -13,9 +13,8 @@ streams. Rubin (LSST) alert stream first. Owner: Somoprovo Bhattacharjee (GitHub
 At the end of each phase: stop, summarise, list open questions, wait for approval. Never skip ahead.
 Phase outputs live in `docs/`.
 
-Current phase: **3 (v0.1 implemented 2026-12-10), Phase 4 validation next.** The owner asked to compress
-Phase 2 into `docs/DESIGN.md` and start building. Do not call the engine production-ready until the
-Phase 4 runs in DESIGN.md pass on real data.
+Current phase: **4 done for v0.1 (2026-12-12), awaiting review.** Results in `docs/VALIDATION.md`.
+Open: Rubin schema evolution untested, dead sink slows the pipeline, realistic catalog size untested.
 
 ## Vision
 
