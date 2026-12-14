@@ -6,9 +6,15 @@ aims to be telescope-agnostic, with pluggable inputs (Kafka/Avro first), filters
 priorities are low, predictable per-alert decision latency and reliability at survey scale: replay
 and backfill, no silent alert loss, back-pressure, and observability.
 
-Status: **v0.1, pre-release.** Works end to end on real ZTF public alerts. Not yet validated at
-full-night scale or on a live Kafka stream. See [docs/](docs/) for the research, problem statement
-and design.
+Status: **v0.1, early.** On one full night of ZTF public alerts (96,285 alerts, replayed on a laptop) it
+added under 1 ms at p99 at 1,100 alerts/s and lost nothing across `kill -9`. Methods, numbers and limits are in
+[docs/VALIDATION.md](docs/VALIDATION.md).
+
+| Input | State |
+|---|---|
+| ZTF public alert archives, and the same packets over Kafka | tested on real data |
+| Rubin alert packets (Confluent wire format + schema registry) | implemented, never tested on real Rubin alerts |
+| Babamul, Lasair, Fink, ALeRCE and other broker output streams | **not supported yet**: their packets have a different layout |
 
 Named after Asteria, the Greek Titan goddess of falling stars.
 
