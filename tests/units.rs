@@ -1,7 +1,9 @@
 mod common;
 
 use apache_avro::Schema;
-use asteria::alert::Alert;
+use apache_avro::types::Value;
+use asteria::alert::{Alert, Survey};
+use asteria::config::Config;
 use asteria::decode::Decoder;
 use asteria::expr::{Ctx, Expr};
 use asteria::features::{Features, galactic_latitude};
@@ -196,4 +198,124 @@ async fn decodes_container_and_confluent_wire() {
     );
 
     assert!(d.decode(b"garbage").await.is_err());
+}
+
+const JD: f64 = 2_461_382.5;
+
+fn njy(mag: f64) -> Value {
+    Value::Double(10f64.powf((31.4 - mag) / 2.5))
+}
+
+fn band(b: &str) -> Value {
+    Value::Enum(0, b.into())
+}
+
+fn babamul_history() -> Vec<(String, Value)> {
+    let det = |dt: f64, mag: f64| {
+        Value::Record(vec![
+            ("jd".into(), Value::Double(JD - dt)),
+            ("psfFlux".into(), njy(mag)),
+            ("psfFluxErr".into(), Value::Double(100.0)),
+            ("band".into(), band("r")),
+        ])
+    };
+    let limit = Value::Record(vec![
+        ("jd".into(), Value::Double(JD - 5.0)),
+        ("psfFluxErr".into(), Value::Double(100.0)),
+        ("band".into(), band("r")),
+    ]);
+    vec![
+        (
+            "prv_candidates".into(),
+            Value::Array(vec![det(1.0, 18.5), det(2.0, 19.0)]),
+        ),
+        ("prv_nondetections".into(), Value::Array(vec![limit])),
+    ]
+}
+
+#[test]
+fn babamul_ztf_alert_matches_ztf() {
+    let cand = Value::Record(vec![
+        ("jd".into(), Value::Double(JD)),
+        ("fid".into(), Value::Int(2)),
+        ("ra".into(), Value::Double(150.0)),
+        ("dec".into(), Value::Double(20.0)),
+        ("magpsf".into(), Value::Float(18.0)),
+        ("isdiffpos".into(), Value::Boolean(true)),
+        ("drb".into(), Value::Union(1, Box::new(Value::Float(0.99)))),
+        ("band".into(), band("r")),
+    ]);
+    let mut fields = vec![
+        ("candid".into(), Value::Long(1)),
+        ("objectId".into(), Value::String("ZTF26babamul".into())),
+        ("candidate".into(), cand),
+    ];
+    fields.extend(babamul_history());
+    let a = Alert::from_value(Value::Record(fields)).unwrap();
+    assert_eq!(a.positive, Some(true));
+    let f = Features::compute(&a);
+    assert_eq!(f.ndet, 3);
+    assert_eq!(f.days_since_nondet, Some(5.0));
+    assert!((f.rise_rate.unwrap() - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn babamul_lsst_alert_is_rubin() {
+    let cand = Value::Record(vec![
+        ("diaSourceId".into(), Value::Long(77)),
+        ("diaObjectId".into(), Value::Union(1, Box::new(Value::Long(5)))),
+        ("midpointMjdTai".into(), Value::Double(JD - 2_400_000.5)),
+        ("ra".into(), Value::Double(150.0)),
+        ("dec".into(), Value::Double(20.0)),
+        ("psfFlux".into(), Value::Union(1, Box::new(njy(18.0)))),
+        ("psfFluxErr".into(), Value::Union(1, Box::new(Value::Double(100.0)))),
+        ("reliability".into(), Value::Union(1, Box::new(Value::Float(0.9)))),
+        ("band".into(), Value::Union(1, Box::new(band("r")))),
+        ("jd".into(), Value::Double(JD)),
+        ("magpsf".into(), Value::Float(18.0)),
+        ("isdiffpos".into(), Value::Boolean(true)),
+    ]);
+    let mut fields = vec![
+        ("candid".into(), Value::Long(77)),
+        ("objectId".into(), Value::String("lsst-5".into())),
+        ("candidate".into(), cand),
+    ];
+    fields.extend(babamul_history());
+    let a = Alert::from_value(Value::Record(fields)).unwrap();
+    assert_eq!(a.survey, Survey::Rubin);
+    assert_eq!((a.alert_id, a.object_id.as_str(), a.band.as_str()), (77, "dia:5", "r"));
+    assert!(a.raw_field("reliability").is_some());
+    let f = Features::compute(&a);
+    assert_eq!(f.ndet, 3);
+    assert!((f.rise_rate.unwrap() - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn config_reads_secrets_from_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.toml");
+    let text = r#"
+[source]
+type = "kafka"
+brokers = "localhost:9092"
+topics = ["t"]
+group_id = "g"
+properties = { "sasl.password" = "${ASTERIA_TEST_SECRET}" }
+
+[[filters]]
+name = "f"
+when = "true"
+sinks = ["out"]
+
+[[sinks]]
+name = "out"
+type = "jsonl"
+path = "out.jsonl"
+"#;
+    std::fs::write(&path, text).unwrap();
+    let err = Config::load(&path).unwrap_err();
+    assert!(format!("{err:#}").contains("ASTERIA_TEST_SECRET"));
+    unsafe { std::env::set_var("ASTERIA_TEST_SECRET", "s3cret") };
+    let cfg = format!("{:?}", Config::load(&path).unwrap());
+    assert!(cfg.contains("s3cret") && !cfg.contains("${"));
 }

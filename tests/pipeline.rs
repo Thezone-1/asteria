@@ -200,3 +200,17 @@ async fn webhook_client_errors_are_dead_lettered_not_dropped() {
     let dead = std::fs::read_to_string(dir.path().join("state/dead.jsonl")).unwrap();
     assert_eq!(dead.lines().filter(|l| l.contains("\"kind\":\"delivery\"")).count(), 20);
 }
+
+#[tokio::test]
+async fn dead_webhook_costs_one_attempt_once_its_budget_is_spent() {
+    let dir = tempfile::tempdir().unwrap();
+    night(dir.path(), 300);
+    let (url, calls, _) = flaky_server(usize::MAX, 503).await;
+    let sink = format!("[[sinks]]\nname = \"out\"\ntype = \"webhook\"\nurl = \"{url}\"");
+    let t0 = std::time::Instant::now();
+    let s = Pipeline::default().run(&config(dir.path(), &sink), None).await.unwrap();
+    assert_eq!(s.dead_letters, 200);
+    // Without the breaker each decision would spend the 2 s budget: 200 / 8 sink tasks * 2 s.
+    assert!(t0.elapsed().as_secs() < 10, "took {:?}", t0.elapsed());
+    assert!(calls.load(Ordering::SeqCst) < 300);
+}

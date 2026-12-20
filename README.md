@@ -14,7 +14,8 @@ added under 1 ms at p99 at 1,100 alerts/s and lost nothing across `kill -9`. Met
 |---|---|
 | ZTF public alert archives, and the same packets over Kafka | tested on real data |
 | Rubin alert packets (Confluent wire format + schema registry) | implemented, never tested on real Rubin alerts |
-| Babamul, Lasair, Fink, ALeRCE and other broker output streams | **not supported yet**: their packets have a different layout |
+| Babamul ZTF and LSST streams ([examples/babamul.toml](examples/babamul.toml)) | implemented from Babamul's published schema, not yet run on the live stream |
+| Lasair (JSON), Fink, ALeRCE and other broker streams | **not supported yet** |
 
 Named after Asteria, the Greek Titan goddess of falling stars.
 
@@ -32,6 +33,9 @@ Kafka topic / ZTF nightly .tar.gz  ->  decode (Avro container or Confluent wire 
 - Nothing is dropped silently: undecodable payloads and deliveries that exhaust their retry budget
   are written to a dead-letter file with the reason.
 - Bounded queues give back-pressure from slow sinks to the source.
+- A sink that keeps failing past its retry budget drops to one attempt per decision until it
+  recovers, so one dead webhook cannot stall the other sinks.
+- `${NAME}` in the config is read from the environment, so passwords stay out of config files.
 - Prometheus metrics on `/metrics`, plus `/healthz` and `/readyz` (503 when the upstream goes silent).
 
 ## Build

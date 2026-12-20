@@ -53,6 +53,31 @@ whole alerts with cutouts).
 7. **Dead webhook.** Nothing listening, 5 s retry budget. All 118 decisions went to the dead-letter
    file with the error, the JSONL sink still got all 118, and the checkpoint reached the end.
 
+## Second machine: Linux server (2026-12-21)
+
+Same night, same configs, same runs except Kafka, on a small Linux box: Intel i7-1165G7 laptop CPU
+(4 cores, 8 threads), Ubuntu in WSL2 with 4 GB of RAM, Rust 1.100.1. The build includes the
+Babamul parser and the dead-sink breaker described below. All 20 tests pass there.
+
+| Run | Result |
+|---|---|
+| Full night, full speed | 96,285 alerts in 36.2 s (2,658/s), 118 decisions, 0 errors, peak RSS 66 MB |
+| Full night at 1,100/s | read → delivered p50 1.10, p99 2.51, p99.9 3.72, max 11.6 ms, peak RSS 30 MB |
+| `kill -9` at entry 32,924, then resume | 118/118 decisions; 6 duplicate lines (alerts after the last checkpoint were redone), same ids |
+| Flaky webhook (30% 503, 2% hangs) | 70 retries, 0 dead letters, 118/118 idempotency keys |
+| Dead webhook, 5 s budget | 2,643/s, 118 dead-lettered, max read → delivered 10.9 s |
+
+The decision set is identical to the Mac runs in every case.
+
+The dead-webhook run is the one that changed. Before the breaker, the same run on this machine
+(2026-12-14) fell to 1,006 alerts/s with a worst case of 65.5 s, because every failed delivery
+held a sink task for its whole retry budget. Now the first failures use the budget and later ones
+get a single attempt until the sink answers again, so throughput stays at the normal rate and
+nothing is lost: every decision is in the dead-letter file.
+
+The file source can produce duplicates after a crash (6 here, 0 on the Mac): decisions written
+after the last checkpoint are written again on resume. This is the at-least-once contract.
+
 ## Bugs found by these runs, fixed
 
 - **Workers starved commits and sinks.** Decode workers never yielded to the Tokio scheduler, so at
@@ -66,9 +91,7 @@ whole alerts with cutouts).
 
 ## Known limits (not fixed in v0.1)
 
-- **A dead sink slows everything.** Each failed delivery holds a sink task for its whole retry
-  budget, so with a dead webhook throughput fell from ~5,000/s to 2,037/s and the max latency rose
-  to 31 s. Nothing was lost. v0.2: per-sink queues or a circuit breaker.
+- **A dead sink slowed everything.** Fixed: see the Linux server section.
 - **Decode cost.** ~0.6 ms per alert even when idle, mostly Avro decoding of cutouts and 30 days of
   history into generic values. Skipping cutouts is the obvious next step.
 - **Single machine, one night, ZTF only.** No real Rubin alerts, no multi-instance consumer group,

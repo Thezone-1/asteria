@@ -1,0 +1,43 @@
+# Reads Babamul's public ZTF and LSST streams (https://babamul.caltech.edu, free sign-up).
+# Credentials come from the environment, never this file:
+#   export BABAMUL_KAFKA_USERNAME=... BABAMUL_KAFKA_PASSWORD=...
+# Babamul only accepts consumer groups that start with your username.
+#
+# Built from Babamul's published Avro schemas (boom-astro/boom, src/enrichment/babamul.rs).
+# Not yet run against the live stream.
+
+[source]
+type = "kafka"
+brokers = "kaboom.caltech.edu:9093"
+topics = ["babamul.ztf.lsst-match.hosted", "babamul.ztf.no-lsst-match.hosted"]
+group_id = "${BABAMUL_KAFKA_USERNAME}-asteria"
+
+[source.properties]
+"security.protocol" = "SASL_PLAINTEXT"
+"sasl.mechanism" = "SCRAM-SHA-512"
+"sasl.username" = "${BABAMUL_KAFKA_USERNAME}"
+"sasl.password" = "${BABAMUL_KAFKA_PASSWORD}"
+"auto.offset.reset" = "earliest"
+
+[[filters]]
+name = "young_riser"
+when = """
+positive && reliability >= 0.75 && mag < 20
+&& ndet >= 2 && days_since_first <= 3 && rise_rate >= 0.25
+&& (gal_b > 10 || gal_b < -10)
+"""
+sinks = ["decisions"]
+fields = ["raw.drb", "raw.sgscore1", "raw.distpsnr1"]
+
+[[sinks]]
+name = "decisions"
+type = "jsonl"
+path = "../out/babamul-decisions.jsonl"
+
+[delivery]
+retry_budget = "120s"
+dead_letter = "../state/babamul-dead-letter.jsonl"
+
+[metrics]
+listen = "127.0.0.1:9898"
+silence_alarm = "300s"

@@ -200,6 +200,7 @@ impl Default for MetricsConfig {
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text = expand_env(&text).with_context(|| format!("reading {}", path.display()))?;
         let mut cfg: Config = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
         cfg.resolve_paths(path.parent().unwrap_or(Path::new(".")));
         cfg.validate()?;
@@ -252,4 +253,19 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// Replaces `${NAME}` with the environment variable, so passwords and tokens stay out of config files.
+fn expand_env(text: &str) -> Result<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("${") {
+        out.push_str(&rest[..i]);
+        let len = rest[i..].find('}').context("unclosed `${` in config")?;
+        let name = &rest[i + 2..i + len];
+        out.push_str(&std::env::var(name).with_context(|| format!("environment variable `{name}` is not set"))?);
+        rest = &rest[i + len + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }

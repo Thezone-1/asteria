@@ -2,6 +2,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -32,6 +33,10 @@ pub enum SinkKind {
 pub struct Sink {
     pub name: String,
     pub kind: SinkKind,
+    /// Set after a delivery used up its whole retry budget. While set, deliveries get one attempt,
+    /// so a dead endpoint costs one try per decision instead of the budget, and does not hold the
+    /// sink tasks that every other sink also needs.
+    down: AtomicBool,
 }
 
 /// Whether a failed delivery is worth retrying.
@@ -99,6 +104,7 @@ impl Sink {
         Ok(Sink {
             name: cfg.name().to_string(),
             kind,
+            down: AtomicBool::new(false),
         })
     }
 
@@ -158,10 +164,22 @@ impl Sink {
     ) -> Result<(), anyhow::Error> {
         let start = Instant::now();
         let mut backoff = Duration::from_millis(100);
+        let down = self.down.load(Ordering::Relaxed);
         loop {
             match self.deliver(d, body).await {
-                Ok(()) => return Ok(()),
-                Err(e) if !e.retryable || start.elapsed() + backoff > budget => return Err(e.error),
+                Ok(()) => {
+                    if down && self.down.swap(false, Ordering::Relaxed) {
+                        tracing::info!(sink = %self.name, "sink is delivering again, retries back on");
+                    }
+                    return Ok(());
+                }
+                Err(e) if !e.retryable => return Err(e.error),
+                Err(e) if down || start.elapsed() + backoff > budget => {
+                    if !self.down.swap(true, Ordering::Relaxed) {
+                        tracing::warn!(sink = %self.name, "retry budget used up, one attempt per decision until it recovers");
+                    }
+                    return Err(e.error);
+                }
                 Err(e) => {
                     on_retry();
                     tracing::warn!(sink = %self.name, decision = %d.id, error = format!("{:#}", e.error), "delivery failed, retrying");

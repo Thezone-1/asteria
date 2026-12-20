@@ -14,7 +14,7 @@ At the end of each phase: stop, summarise, list open questions, wait for approva
 Phase outputs live in `docs/`.
 
 Current phase: **4 done for v0.1 (2026-12-12), awaiting review.** Results in `docs/VALIDATION.md`.
-Open: Rubin schema evolution untested, dead sink slows the pipeline, realistic catalog size untested.
+Open: Rubin schema evolution untested, Babamul parser not run on the live stream, realistic catalog size untested.
 
 ## Vision
 

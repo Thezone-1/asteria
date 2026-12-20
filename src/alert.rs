@@ -50,23 +50,20 @@ pub struct Alert {
 
 impl Alert {
     pub fn from_value(raw: Value) -> Result<Alert> {
-        if field(&raw, "candidate").is_some() {
-            ztf(raw)
-        } else if field(&raw, "diaSource").is_some() {
-            rubin(raw)
-        } else {
-            bail!("unknown alert layout: no `candidate` (ZTF) or `diaSource` (Rubin) record")
+        match field(&raw, "candidate") {
+            // Babamul republishes Rubin detections under `candidate`, next to ZTF-style fields.
+            Some(c) if field(c, "diaSourceId").is_some() => rubin(raw, "candidate"),
+            Some(_) => ztf(raw),
+            None if field(&raw, "diaSource").is_some() => rubin(raw, "diaSource"),
+            None => bail!("unknown alert layout: no `candidate` (ZTF) or `diaSource` (Rubin) record"),
         }
     }
 
-    /// Looks a field up in the per-detection record first (ZTF `candidate`, Rubin `diaSource`),
+    /// Looks a field up in the per-detection record first (`candidate`, or Rubin's `diaSource`),
     /// then at the top level of the packet.
     pub fn raw_field(&self, name: &str) -> Option<&Value> {
-        let primary = match self.survey {
-            Survey::Ztf => "candidate",
-            Survey::Rubin => "diaSource",
-        };
-        field(&self.raw, primary)
+        field(&self.raw, "candidate")
+            .or_else(|| field(&self.raw, "diaSource"))
             .and_then(|r| field(r, name))
             .or_else(|| field(&self.raw, name))
     }
@@ -88,29 +85,8 @@ fn ztf(raw: Value) -> Result<Alert> {
         .context("ZTF alert without objectId")?
         .to_string();
     let jd = num("jd").context("ZTF candidate without jd")?;
-    let positive = field(cand, "isdiffpos")
-        .and_then(as_str)
-        .map(|s| matches!(s, "t" | "1"));
+    let positive = field(cand, "isdiffpos").and_then(is_positive);
     let reliability = num("drb").or_else(|| num("rb"));
-
-    let mut history = Vec::new();
-    if let Some(Value::Array(prv)) = field(&raw, "prv_candidates") {
-        for p in prv {
-            let Some(pjd) = field(p, "jd").and_then(as_f64) else {
-                continue;
-            };
-            let mag = field(p, "magpsf").and_then(as_f64);
-            let pos = field(p, "isdiffpos")
-                .and_then(as_str)
-                .is_some_and(|s| matches!(s, "t" | "1"));
-            history.push(Point {
-                mjd: pjd - 2_400_000.5,
-                band: ztf_band(field(p, "fid").and_then(as_i64)),
-                mag,
-                detection: mag.is_some() && pos,
-            });
-        }
-    }
 
     Ok(Alert {
         survey: Survey::Ztf,
@@ -119,16 +95,63 @@ fn ztf(raw: Value) -> Result<Alert> {
         ra: num("ra").context("ZTF candidate without ra")?,
         dec: num("dec").context("ZTF candidate without dec")?,
         mjd: jd - 2_400_000.5,
-        band: ztf_band(field(cand, "fid").and_then(as_i64)),
+        band: band(cand),
         mag: num("magpsf"),
         mag_err: num("sigmapsf"),
         flux: None,
         flux_err: None,
         positive,
         reliability,
-        history,
+        history: jd_history(&raw),
         raw,
     })
+}
+
+/// ZTF packets carry `prv_candidates` as magnitudes; Babamul sends them as flux in nJy and moves
+/// upper limits to `prv_nondetections`.
+fn jd_history(raw: &Value) -> Vec<Point> {
+    let mut history = Vec::new();
+    for list in ["prv_candidates", "prv_nondetections"] {
+        let Some(Value::Array(prv)) = field(raw, list) else {
+            continue;
+        };
+        for p in prv {
+            let Some(jd) = field(p, "jd").and_then(as_f64) else {
+                continue;
+            };
+            let (mag, detection) = match (
+                field(p, "magpsf").and_then(as_f64),
+                field(p, "psfFlux").and_then(as_f64),
+            ) {
+                (None, Some(f)) => (njy_to_mag(f.abs()), f > 0.0),
+                (mag, _) => (
+                    mag,
+                    mag.is_some() && field(p, "isdiffpos").and_then(is_positive) == Some(true),
+                ),
+            };
+            history.push(Point {
+                mjd: jd - 2_400_000.5,
+                band: band(p),
+                mag,
+                detection,
+            });
+        }
+    }
+    history
+}
+
+fn band(record: &Value) -> String {
+    match field(record, "fid").and_then(as_i64) {
+        Some(fid) => ztf_band(Some(fid)),
+        None => field(record, "band").and_then(as_str).unwrap_or("?").to_string(),
+    }
+}
+
+fn is_positive(v: &Value) -> Option<bool> {
+    match unwrap_union(v) {
+        Value::Boolean(b) => Some(*b),
+        other => as_str(other).map(|s| matches!(s, "t" | "1")),
+    }
 }
 
 fn ztf_band(fid: Option<i64>) -> String {
@@ -141,8 +164,8 @@ fn ztf_band(fid: Option<i64>) -> String {
     .to_string()
 }
 
-fn rubin(raw: Value) -> Result<Alert> {
-    let src = field(&raw, "diaSource").context("Rubin alert without diaSource")?;
+fn rubin(raw: Value, record: &str) -> Result<Alert> {
+    let src = field(&raw, record).with_context(|| format!("Rubin alert without {record}"))?;
     let num = |n: &str| field(src, n).and_then(as_f64);
     let alert_id = field(&raw, "diaSourceId")
         .or_else(|| field(src, "diaSourceId"))
@@ -155,7 +178,7 @@ fn rubin(raw: Value) -> Result<Alert> {
         .unwrap_or_else(|| format!("src:{alert_id}"));
     let flux = num("psfFlux");
 
-    let mut history = Vec::new();
+    let mut history = jd_history(&raw);
     if let Some(Value::Array(prv)) = field(&raw, "prvDiaSources") {
         for p in prv {
             let Some(mjd) = field(p, "midpointMjdTai").and_then(as_f64) else {
